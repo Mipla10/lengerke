@@ -70,6 +70,12 @@
   .legend b { font-size: 13px; color: var(--ink); font-weight: 700; }
   .legend span { display: flex; align-items: center; gap: 6px; white-space: nowrap; }
   .legend i { width: 16px; height: 5px; border-radius: 3px; background: var(--c); }
+  .spd { display: inline-flex; align-items: center; border: 1px solid var(--line); background: rgba(14,16,19,.88);
+    border-radius: 999px; min-height: 42px; }
+  .spd[hidden] { display: none; }
+  .spd button { border: 0; background: none; width: 40px; height: 42px; font-size: 22px; font-weight: 700; cursor: pointer; }
+  .spd button:disabled { opacity: .3; cursor: default; }
+  .spd span { min-width: 44px; text-align: center; font-size: 14px; font-weight: 700; }
   .caption { position: absolute; left: 50%; top: 56px; transform: translateX(-50%); z-index: 2;
     pointer-events: none; width: max-content; max-width: calc(100% - 24px); text-align: center;
     background: rgba(14,16,19,.88); border: 1px solid var(--line); border-radius: 14px; padding: 8px 14px;
@@ -102,13 +108,13 @@
   .mk.left { flex-direction: row-reverse; }
   .far .mk:not(.always) .lb { display: none; }
   /* Cursor del recorrido: personaje caminando */
-  .head { width: 80px; height: 98px; position: relative; pointer-events: none; }
-  .head .shadow { position: absolute; left: 50%; bottom: -4px; width: 40px; height: 9px; margin-left: -20px;
+  .head { width: 50px; height: 61px; position: relative; pointer-events: none; }
+  .head .shadow { position: absolute; left: 50%; bottom: -3px; width: 26px; height: 6px; margin-left: -13px;
     border-radius: 50%; background: rgba(0,0,0,.45); animation: shadow .5s ease-in-out infinite; }
   .head .body { position: absolute; inset: 0; transform-origin: 50% 100%;
     animation: walk 1s ease-in-out infinite; filter: drop-shadow(0 3px 3px rgba(0,0,0,.45)); }
   .head img { width: 100%; height: 100%; display: block; }
-  .head .puff { position: absolute; left: 0; top: 22%; width: 7px; height: 7px; border-radius: 50%;
+  .head .puff { position: absolute; left: 0; top: 22%; width: 5px; height: 5px; border-radius: 50%;
     background: rgba(235,235,235,.85); opacity: 0; animation: puff 1.8s ease-out infinite; }
   .head .puff:nth-child(2) { animation-delay: .6s; }
   .head .puff:nth-child(3) { animation-delay: 1.2s; }
@@ -210,7 +216,7 @@
     <div class="caption" id="caption" hidden></div>
     <div class="mapbtns">
       <button class="btn" id="pause" hidden></button>
-      <button class="btn num" id="spd" hidden>1×</button>
+      <div class="spd" id="spd" hidden><button id="slower" aria-label="Más lento">−</button><span class="num" id="spdv">1×</span><button id="faster" aria-label="Más rápido">+</button></div>
       <button class="btn" id="skip" hidden>Saltar</button>
       <button class="btn" id="overview" hidden>Ver todo</button>
       <button class="btn primary" id="replay" hidden></button>
@@ -577,7 +583,7 @@ function fitOverview(duration = 1800) {
    un momento, gira la cámara alrededor y muestra un letrero. */
 const SPEED_BY_CLASS = [1.0, 0.75, 0.55, 0.45];     // km por segundo a 1×
 const STOP_S = 2.6;                                  // pausa en cada lugar clave
-const SPEEDS = [1, 2, 4];
+const SPEEDS = [0.25, 0.5, 0.75, 1, 1.5, 2, 3, 4];
 let tourSpeed = 1;
 function tourStops() {
   return R.places.filter(p => p.km > 0.2).map(p => ({ ...p, done: false }));
@@ -593,12 +599,67 @@ function caption(p) {
   c.innerHTML = `<b>${p.name}</b><span>${p.note} · ${nf(p.ele)} m</span>`;
   c.hidden = false;
 }
+/* Cámara de seguimiento en 3/4: va detrás y a un lado del personaje, a buena
+   altura, y comprueba con el relieve que ninguna montaña tape la línea de visión.
+   Elige el lado del camino desde donde se ve mejor (normalmente el lado del cañón). */
+const EXAG = 1.4, CAM_DIST_KM = 2.0, CAM_H_M = 650, CAM_ANGLE = 125;
+function offsetPoint(lon, lat, brg, km) {
+  const r = Math.PI / 180, d = km / 6371, b = brg * r, la = lat * r, lo = lon * r;
+  const la2 = Math.asin(Math.sin(la) * Math.cos(d) + Math.cos(la) * Math.sin(d) * Math.cos(b));
+  const lo2 = lo + Math.atan2(Math.sin(b) * Math.sin(d) * Math.cos(la), Math.cos(d) - Math.sin(la) * Math.sin(la2));
+  return [lo2 / r, la2 / r];
+}
+function ground(lon, lat, fallback) {
+  let e = null;
+  try { if (map.terrain) e = map.terrain.getElevationForLngLatZoom(new maplibregl.LngLat(lon, lat), map.transform.tileZoom); } catch (_) {}
+  return Math.max(e || 0, fallback || 0);
+}
+/* Altura mínima de la cámara (en el punto camLL) para ver el punto objetivo sin obstáculos */
+function clearAltitude(camLL, tLL, tAlt) {
+  let need = Math.max(tAlt + CAM_H_M, ground(camLL[0], camLL[1]) + 300);
+  for (let i = 1; i <= 8; i++) {
+    const f = i / 9;                                       // fracción desde el objetivo hacia la cámara
+    const g = ground(tLL[0] + (camLL[0] - tLL[0]) * f, tLL[1] + (camLL[1] - tLL[1]) * f) + 120;
+    need = Math.max(need, tAlt + (g - tAlt) / f);
+  }
+  return need;
+}
+function chaseCamera(s, dt, it) {
+  const ahead = sampleAt(Math.min(s.km + 1.2, total)), behind = sampleAt(Math.max(s.km - 0.6, 0));
+  const dir = bearing([behind.lon, behind.lat], [ahead.lon, ahead.lat]);
+  const tAlt = ground(s.lon, s.lat, s.ele * EXAG);
+  if (!cam) cam = { dir, side: 1, betterFor: 0, orbit: 0 };
+  cam.dir += angDiff(cam.dir, dir) * (1 - Math.exp(-dt * 0.9));
+  if (it.hold > 0 && !it.paused) cam.orbit += 10 * dt * tourSpeed;          // en las paradas gira despacio
+  else cam.orbit *= Math.exp(-dt * 0.8);
+  const cand = sd => {
+    const ll = offsetPoint(s.lon, s.lat, cam.dir + sd * (CAM_ANGLE + cam.orbit), CAM_DIST_KM);
+    return { ll, alt: clearAltitude(ll, [s.lon, s.lat], tAlt) };
+  };
+  const mine = cand(cam.side), other = cand(-cam.side);
+  // Cambiar de lado solo si el otro lado es claramente mejor durante un rato
+  let want = mine;
+  cam.betterFor = other.alt < mine.alt - 250 ? cam.betterFor + dt : 0;
+  if (cam.betterFor > 1.2) { cam.side = -cam.side; cam.betterFor = 0; want = other; }
+  if (!cam.pos) cam.pos = { lon: want.ll[0], lat: want.ll[1], alt: want.alt };
+  const a = 1 - Math.exp(-dt * 1.6), up = 1 - Math.exp(-dt * 3);
+  cam.pos.lon += (want.ll[0] - cam.pos.lon) * a; cam.pos.lat += (want.ll[1] - cam.pos.lat) * a;
+  cam.pos.alt += (want.alt - cam.pos.alt) * (want.alt > cam.pos.alt ? up : a);  // sube rápido, baja suave
+  if (!cam.look) cam.look = { lon: s.lon, lat: s.lat, alt: tAlt };
+  const l = 1 - Math.exp(-dt * 4);
+  cam.look.lon += (s.lon - cam.look.lon) * l; cam.look.lat += (s.lat - cam.look.lat) * l; cam.look.alt += (tAlt - cam.look.alt) * l;
+  try {
+    const o = map.calculateCameraOptionsFromTo([cam.pos.lon, cam.pos.lat], cam.pos.alt, [cam.look.lon, cam.look.lat], cam.look.alt);
+    o.pitch = Math.min(o.pitch, 78);
+    map.jumpTo(o);
+  } catch (_) {}
+}
 function startIntro() {
   if (!map) return;
   stopIntro(true);
   selectStage(null, false);
   if (probeMarker) probeMarker.remove();
-  intro = { k: 0, last: null, paused: false, hold: 0, stops: tourStops(), zoom: 13.2, pitch: PITCH };
+  intro = { k: 0, last: null, paused: false, hold: 0, stops: tourStops() };
   cam = null;
   $("skip").hidden = false; $("pause").hidden = false; $("spd").hidden = false;
   $("replay").hidden = true; $("overview").hidden = true;
@@ -629,22 +690,7 @@ function introTick(now) {
     }
   }
   const k = it.k, s = sampleAt(k);
-  const ahead = sampleAt(Math.min(k + 1.4, total)), behind = sampleAt(Math.max(k - 0.4, 0));
-  let target = bearing([behind.lon, behind.lat], [ahead.lon, ahead.lat]);
-  // En las paradas la cámara gira despacio para mostrar el entorno
-  // Más lejos y más inclinada en las pendientes fuertes, para ver la profundidad del cañón
-  const steep = Math.min(Math.abs(s.grade) / 25, 1);
-  const zT = (it.hold > 0 ? 13.0 : 13.4) - 0.7 * steep, pT = PITCH + 8 * steep;
-  const z = 1 - Math.exp(-dt * 1.2);
-  it.zoom += (zT - it.zoom) * z; it.pitch += (pT - it.pitch) * z;
-  if (!cam) cam = { lon: s.lon, lat: s.lat, b: target };
-  else {
-    const a = 1 - Math.exp(-dt * 3);
-    cam.lon += (s.lon - cam.lon) * a; cam.lat += (s.lat - cam.lat) * a;
-    if (it.hold > 0) cam.b += it.paused ? 0 : 12 * dt * tourSpeed;   // en las paradas gira despacio
-    else cam.b += angDiff(cam.b, target) * (1 - Math.exp(-dt * 0.8));
-  }
-  map.jumpTo({ center: [cam.lon, cam.lat], zoom: it.zoom, pitch: it.pitch, bearing: cam.b });
+  chaseCamera(s, dt, it);
   headMarker.setLngLat([s.lon, s.lat]);
   probeAt(k, true);
   if (k >= total && it.hold <= 0) { stopIntro(); fitOverview(2500); return; }
@@ -698,7 +744,13 @@ loadRoute().then(data => {
   bindProfile();
   $("skip").onclick = () => { stopIntro(); fitOverview(1500); };
   $("pause").onclick = () => { if (!intro) return; intro.paused = !intro.paused; setPauseIcon(); };
-  $("spd").onclick = () => { tourSpeed = SPEEDS[(SPEEDS.indexOf(tourSpeed) + 1) % SPEEDS.length]; $("spd").textContent = tourSpeed + "×"; };
+  const setSpeed = d => {
+    const i = Math.min(Math.max(SPEEDS.indexOf(tourSpeed) + d, 0), SPEEDS.length - 1);
+    tourSpeed = SPEEDS[i]; $("spdv").textContent = nf(tourSpeed, tourSpeed % 1 ? 2 : 0).replace(/,?0+$/, "") + "×";
+    $("slower").disabled = i === 0; $("faster").disabled = i === SPEEDS.length - 1;
+  };
+  $("slower").onclick = () => setSpeed(-1);
+  $("faster").onclick = () => setSpeed(1);
   $("replay").onclick = startIntro;
   $("overview").onclick = () => selectStage(null, true);
   if (window.maplibregl) initMap();
