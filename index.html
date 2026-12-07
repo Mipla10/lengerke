@@ -620,16 +620,18 @@ function selectStage(day, fly) {
 }
 
 /* ---------- Arranque ---------- */
+const DATA_V = "2";   // súbelo cuando cambie data/route.json para saltarse la caché
 function loadRoute() {
   const viaFetch = location.protocol === "file:" ? Promise.reject(new Error("file://"))
-    : fetch("data/route.json").then(r => { if (!r.ok) throw new Error(r.status); return r.json(); });
+    : fetch("data/route.json?v=" + DATA_V, { cache: "no-cache" }).then(r => { if (!r.ok) throw new Error(r.status); return r.json(); });
   return viaFetch.catch(() => new Promise((ok, fail) => {
-    const sc = document.createElement("script"); sc.src = "data/route.js";
+    const sc = document.createElement("script"); sc.src = "data/route.js?v=" + DATA_V;
     sc.onload = () => window.ROUTE_DATA ? ok(window.ROUTE_DATA) : fail(new Error("route.js vacío"));
     sc.onerror = fail; document.head.appendChild(sc);
   }));
 }
 loadRoute().then(data => {
+  if (!data.track) throw new Error("route.json viejo en caché");
   R = data; T = R.track; total = T[T.length - 1][2];
   renderStatic();
   renderProfile();
@@ -641,7 +643,8 @@ loadRoute().then(data => {
   else $("mapmsg").textContent = "No se pudo cargar el mapa. Revisa tu conexión.";
 }).catch(err => {
   console.error(err);
-  $("mapmsg").textContent = "No se pudieron cargar los datos de la ruta.";
+  const m = $("mapmsg");
+  if (m) m.textContent = "No se pudieron cargar los datos de la ruta. Recarga la página.";
 });
 </script>
 </body>
