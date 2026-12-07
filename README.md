@@ -2,13 +2,14 @@
 
 **Publicada en: https://mipla10.github.io/lengerke/**
 
-Página estática (sin backend) con la ruta del trekking: mapa 3D animado, pestañas por día, perfil de elevación sincronizado y tips.
+Página estática (sin backend) con la ruta completa del trekking: recorrido 3D cercano con un personaje caminando, ruta coloreada por pendiente, perfil de elevación sincronizado, etapas con dificultad, puntos clave y tips.
 
 ```
 index.html              la página
 data/route.json         datos calculados (no editar a mano)
 og-image.png            vista previa para WhatsApp (1200×630)
-gpx/                    tracks originales de Wikiloc (solo en local, no se suben)
+gpx/lengerke-completo.gpx  track completo de Wikiloc (solo en local, no se sube)
+img/caminante.png       personaje del recorrido
 scripts/build_route.py  GPX → data/route.json
 scripts/og-image.html   plantilla de og-image.png
 ```
@@ -19,7 +20,7 @@ scripts/og-image.html   plantilla de og-image.png
 python3 scripts/build_route.py
 ```
 
-Usa solo la librería estándar de Python. Los tiempos, noches y costos del itinerario están en `ITINERARY` dentro del script.
+Usa solo la librería estándar de Python. Los textos de cada etapa (tiempos, noche, plan) están en `STAGES` dentro del script.
 
 ## Regenerar la imagen de vista previa
 
@@ -72,4 +73,4 @@ Cada vez que cambies algo, sube los archivos de nuevo (o `git commit` + `git pus
 
 ## Créditos
 
-Tracks GPS de Wikiloc: "Camino real Los Santos - Jordan - Villanueva - Barichara" por *El ultimo kogui scout* y "Barichara - Guane - Zapatoca (camino real Lengerke)" por *jacortex*.
+Track GPS de Wikiloc: "Col - Santander - Lengerke Roads - Los Santos, Jordan, Villanueva, Barichara, Guane, Zapatoca" por *John SolanoSaenz*.

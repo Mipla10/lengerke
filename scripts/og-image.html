@@ -29,7 +29,7 @@
 <body>
 <div class="glow"></div>
 <div class="text">
-  <div class="kicker">Santander, Colombia · 5 días</div>
+  <div class="kicker">Santander, Colombia · 5 días / 4 noches</div>
   <h1>Expedición<br>Caminos de Lengerke</h1>
   <div class="route">Los Santos → Jordán → Villanueva →<br>Barichara → Guane → Zapatoca</div>
 </div>
@@ -37,52 +37,45 @@
 <svg id="plan" width="430" height="430"></svg>
 <svg id="prof" width="1200" height="120"></svg>
 <script>
-const COLORS = { 1: "#ff6a3d", 2: "#ffc53d", 4: "#4cc9f0" };
 const nf = (n, d = 0) => n.toLocaleString("es-CO", { minimumFractionDigits: d, maximumFractionDigits: d });
 fetch("../data/route.json").then(r => r.json()).then(R => {
-  const walk = R.days.filter(d => d.track);
-  const s = R.summary;
+  const T = R.track, s = R.summary;
+  const col = g => R.grade_classes.find(c => Math.abs(g) < c.max).color;
   document.getElementById("stats").innerHTML =
-    [[nf(s.walk_km, 1) + " km", "caminando"], ["+" + nf(s.gain_m) + " m", "desnivel"], [s.nights + " noches", `${s.camping_nights} camping · ${s.hotel_nights} hotel`]]
+    [[nf(s.km, 1) + " km", "caminando"], ["+" + nf(s.gain_m) + " m", "de subida"], [nf(s.max_ele_m) + " m", "altitud máx"]]
       .map(([b, t]) => `<div><b>${b}</b><span>${t}</span></div>`).join("");
 
-  // Ruta en planta (equirectangular, suficiente a esta escala)
-  const all = walk.flatMap(d => d.track);
+  // Ruta en planta coloreada por pendiente
   const k = Math.cos(6.7 * Math.PI / 180);
-  const xs = all.map(t => t[0] * k), ys = all.map(t => t[1]);
+  const xs = T.map(t => t[0] * k), ys = T.map(t => t[1]);
   const [x0, x1, y0, y1] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
   const W = 430, H = 430, pad = 40, sc = Math.min((W - 2 * pad) / (x1 - x0), (H - 2 * pad) / (y1 - y0));
   const ox = (W - (x1 - x0) * sc) / 2, oy = (H - (y1 - y0) * sc) / 2;
   const P = (lon, lat) => [ox + (lon * k - x0) * sc, H - (oy + (lat - y0) * sc)];
-  let g = "";
-  for (const d of walk) {
-    const pts = d.track.map(t => P(t[0], t[1]).map(v => v.toFixed(1)).join(",")).join(" ");
-    g += `<polyline points="${pts}" fill="none" stroke="#000" stroke-opacity=".5" stroke-width="12" stroke-linejoin="round" stroke-linecap="round"/>
-          <polyline points="${pts}" fill="none" stroke="${COLORS[d.day]}" stroke-width="6" stroke-linejoin="round" stroke-linecap="round"/>`;
+  const all = T.map(t => P(t[0], t[1]).map(v => v.toFixed(1)).join(",")).join(" ");
+  let g = `<polyline points="${all}" fill="none" stroke="#000" stroke-opacity=".5" stroke-width="12" stroke-linejoin="round" stroke-linecap="round"/>`;
+  for (let i = 1; i < T.length; i++) {
+    const [ax, ay] = P(T[i - 1][0], T[i - 1][1]), [bx, by] = P(T[i][0], T[i][1]);
+    g += `<line x1="${ax}" y1="${ay}" x2="${bx}" y2="${by}" stroke="${col(T[i][4])}" stroke-width="6" stroke-linecap="round"/>`;
   }
-  for (const p of R.places) {
+  for (const p of R.places.filter(p => p.town)) {
     const [x, y] = P(p.lon, p.lat);
-    const big = ["Los Santos", "Barichara", "Zapatoca", "Jordán", "Puente Ruedas"].includes(p.name);
+    const big = ["Los Santos", "Barichara", "Zapatoca", "Jordán"].includes(p.name);
     g += `<circle cx="${x}" cy="${y}" r="${big ? 8 : 5}" fill="#fff" stroke="#0e1013" stroke-width="3"/>`;
     if (big) {
-      const right = ["Zapatoca", "Puente Ruedas"].includes(p.name);
+      const right = ["Zapatoca"].includes(p.name);
       g += `<text x="${x + (right ? 14 : -14)}" y="${y + 7}" text-anchor="${right ? "start" : "end"}" fill="#f3f5f7" font-size="20" font-weight="700" paint-order="stroke" stroke="#0e1013" stroke-width="5">${p.name}</text>`;
     }
   }
   document.getElementById("plan").innerHTML = g;
 
-  // Perfil de todo el viaje
-  const total = walk.reduce((a, d) => a + d.distance_km, 0);
-  const lo = Math.min(...walk.map(d => d.min_ele_m)), hi = Math.max(...walk.map(d => d.max_ele_m));
+  // Perfil
+  const total = T[T.length - 1][2], lo = s.min_ele_m, hi = s.max_ele_m;
   const X = x => x / total * 1200, Y = e => 118 - (e - lo) / (hi - lo) * 100;
-  let off = 0, pg = "";
-  for (const d of walk) {
-    const pts = d.profile.map(([k, e]) => `${X(off + k).toFixed(1)},${Y(e).toFixed(1)}`).join(" ");
-    pg += `<polygon points="${X(off)},120 ${pts} ${X(off + d.distance_km)},120" fill="${COLORS[d.day]}" fill-opacity=".28"/>
-           <polyline points="${pts}" fill="none" stroke="${COLORS[d.day]}" stroke-width="3"/>`;
-    off += d.distance_km;
-  }
-  document.getElementById("prof").innerHTML = pg;
+  const pts = T.map(t => `${X(t[2]).toFixed(1)},${Y(t[3]).toFixed(1)}`).join(" ");
+  document.getElementById("prof").innerHTML =
+    `<polygon points="0,120 ${pts} 1200,120" fill="#ff6a3d" fill-opacity=".25"/>
+     <polyline points="${pts}" fill="none" stroke="#ff6a3d" stroke-width="3"/>`;
   document.body.dataset.ready = "1";
 });
 </script>
