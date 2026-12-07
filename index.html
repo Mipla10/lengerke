@@ -82,6 +82,8 @@
     animation: capin .35s ease-out; }
   .caption[hidden] { display: none; }
   .caption b { display: block; font-size: 17px; }
+  .caption .t { color: var(--ink); font-weight: 700; font-size: 14px; margin-top: 2px; }
+  .points span.tmp { display: block; color: var(--ink); font-size: 13px; font-weight: 650; margin-top: 2px; }
   .caption span { display: block; color: var(--muted); font-size: 13px; }
   @keyframes capin { from { opacity: 0; transform: translate(-50%, -6px); } }
   .mapbtns { position: absolute; right: 10px; bottom: 10px; z-index: 2; display: flex; gap: 8px; }
@@ -278,6 +280,38 @@ const WALKER = `<span class="shadow"></span><div class="body">
   <span class="puff"></span><span class="puff"></span><span class="puff"></span>
   <img src="img/caminante.png" alt="" draggable="false"></div>`;
 
+/* ---------- Temperaturas en cada punto ----------
+   Pronóstico de Open-Meteo para el día en que se pasa por cada punto (si la fecha
+   está dentro del pronóstico). Si no, valor típico aproximado según la altitud,
+   ajustado a datos de la zona (Jordán ~37/24 °C, Barichara ~28/18, Zapatoca ~24/15). */
+const TRIP_START = "2026-12-09";            // fecha del día 1 de caminata
+let WX = {};                                 // nombre → { max, min, src }
+const typicalTemp = h => ({ max: Math.round(41.4 - 0.0102 * h), min: Math.round(26.7 - 0.0066 * h), src: "típica" });
+const placeDay = p => stageAt(p.km).day;
+function placeDate(p) {
+  const d = new Date(TRIP_START + "T12:00:00-05:00"); d.setDate(d.getDate() + placeDay(p) - 1);
+  return d.toISOString().slice(0, 10);
+}
+const tempText = p => { const w = WX[p.name] || typicalTemp(p.ele);
+  return `☀️ ${w.max}° · 🌙 ${w.min}°${w.src === "típica" ? " aprox." : ""}`; };
+function loadWeather() {
+  const ps = R.places;
+  const url = "https://api.open-meteo.com/v1/forecast?daily=temperature_2m_max,temperature_2m_min" +
+    "&timezone=America%2FBogota&forecast_days=16" +
+    "&latitude=" + ps.map(p => p.lat).join(",") + "&longitude=" + ps.map(p => p.lon).join(",") +
+    "&elevation=" + ps.map(p => p.ele).join(",");
+  for (const p of ps) WX[p.name] = typicalTemp(p.ele);
+  fetch(url).then(r => r.ok ? r.json() : Promise.reject(r.status)).then(j => {
+    const arr = Array.isArray(j) ? j : [j];
+    arr.forEach((loc, i) => {
+      const p = ps[i], d = loc.daily, k = d && d.time.indexOf(placeDate(p));
+      if (k >= 0 && d.temperature_2m_max[k] != null)
+        WX[p.name] = { max: Math.round(d.temperature_2m_max[k]), min: Math.round(d.temperature_2m_min[k]), src: "pronóstico" };
+    });
+    renderPoints(); updatePopups();
+  }).catch(err => console.warn("clima:", err));
+}
+
 /* ---------- Estado ---------- */
 let R, T, total, map, sel = null, intro = null, headMarker, probeMarker, cam = null;
 const PITCH = 64;
@@ -369,10 +403,9 @@ function renderStatic() {
   });
 
   // Puntos clave
-  $("points").innerHTML = R.places.map((p, i) =>
-    `<li><button data-i="${i}"><span class="k num">km ${nf(p.km, 1)}</span>
-      <div><b>${p.name}</b><span>${p.note}</span></div><em class="num">${nf(p.ele)} m</em></button></li>`).join("");
-  $("points").querySelectorAll("button").forEach(b => b.onclick = () => {
+  renderPoints();
+  $("points").addEventListener("click", e => {
+    const b = e.target.closest("button"); if (!b) return;
     const p = R.places[+b.dataset.i];
     stopIntro();
     probeAt(p.km);
@@ -389,8 +422,19 @@ function renderStatic() {
   $("footer").innerHTML =
     `<p>Track GPS de Wikiloc: “<a href="${c.track_url}" target="_blank" rel="noopener">${c.title}</a>” por <a href="${c.author_url}" target="_blank" rel="noopener">${c.author}</a>. ¡Gracias!</p>` +
     `<p>Distancias, desniveles y pendientes calculados de ese track (elevación suavizada en ${R.method.smooth_m} m, pendiente sobre ${R.method.grade_window_m} m). Dificultad según distancia + desnivel (100 m de subida ≈ 1 km) y pendiente máxima. Tiempos aproximados.</p>` +
+    `<p>Temperaturas: pronóstico de <a href="https://open-meteo.com" target="_blank" rel="noopener">Open-Meteo</a> para el día en que se pasa por cada punto (viaje desde el ${TRIP_START.split("-").reverse().join("/")}); si aún no hay pronóstico, valores típicos aproximados según la altitud.</p>` +
     `<p>${HAS_KEY ? "Mapa: © MapTiler · © OpenStreetMap" : "Imágenes satelitales: Esri, Maxar, Earthstar Geographics · Relieve: Mapzen Terrain Tiles"} · MapLibre GL JS</p>`;
 }
+
+function renderPoints() {
+  $("points").innerHTML = R.places.map((p, i) =>
+    `<li><button data-i="${i}"><span class="k num">km ${nf(p.km, 1)}</span>
+      <div><b>${p.name}</b><span>${p.note}</span><span class="tmp num">Día ${placeDay(p)} · ${tempText(p)}</span></div>
+      <em class="num">${nf(p.ele)} m</em></button></li>`).join("");
+}
+const popups = [];
+const popupHTML = p => `<b>${p.name}</b><br><span style="color:var(--muted)">km ${nf(p.km, 1)} · ${nf(p.ele)} m</span><br>${p.note}<br><span class="num">${tempText(p)}</span>`;
+function updatePopups() { popups.forEach(([pp, p]) => pp.setHTML(popupHTML(p))); }
 
 /* ---------- Perfil de elevación ---------- */
 let P = null;
@@ -561,8 +605,8 @@ function addMarkers() {
     const left = ["Jordán", "Guane", "Los Santos"].includes(p.name);
     el.className = `mk ${p.type}${["Los Santos", "Barichara", "Zapatoca"].includes(p.name) ? " always" : ""}${left ? " left" : ""}`;
     el.innerHTML = `<span class="ic">${ICON[p.type]}</span><span class="lb">${p.name}</span>`;
-    const popup = new maplibregl.Popup({ offset: 16, maxWidth: "240px" })
-      .setHTML(`<b>${p.name}</b><br><span style="color:var(--muted)">km ${nf(p.km, 1)} · ${nf(p.ele)} m</span><br>${p.note}`);
+    const popup = new maplibregl.Popup({ offset: 16, maxWidth: "240px" }).setHTML(popupHTML(p));
+    popups.push([popup, p]);
     new maplibregl.Marker({ element: el, anchor: left ? "right" : "left", offset: [left ? 14 : -14, 0] })
       .setLngLat([p.lon, p.lat]).setPopup(popup).addTo(map);
   }
@@ -596,7 +640,7 @@ function speedAt(k) {
 function caption(p) {
   const c = $("caption");
   if (!p) { c.hidden = true; return; }
-  c.innerHTML = `<b>${p.name}</b><span>${p.note} · ${nf(p.ele)} m</span>`;
+  c.innerHTML = `<b>${p.name}</b><span>${p.note} · ${nf(p.ele)} m</span><span class="t num">${tempText(p)}</span>`;
   c.hidden = false;
 }
 /* Cámara de seguimiento en 3/4: va detrás y a un lado del personaje, a buena
@@ -612,7 +656,7 @@ function offsetPoint(lon, lat, brg, km) {
 function ground(lon, lat, fallback) {
   let e = null;
   try { if (map.terrain) e = map.terrain.getElevationForLngLatZoom(new maplibregl.LngLat(lon, lat), map.transform.tileZoom); } catch (_) {}
-  return Math.max(e || 0, fallback || 0);
+  return e > 0 ? e : (fallback || 0);
 }
 /* Altura mínima de la cámara (en el punto camLL) para ver el punto objetivo sin obstáculos */
 function clearAltitude(camLL, tLL, tAlt) {
@@ -628,29 +672,30 @@ function chaseCamera(s, dt, it) {
   const ahead = sampleAt(Math.min(s.km + 1.2, total)), behind = sampleAt(Math.max(s.km - 0.6, 0));
   const dir = bearing([behind.lon, behind.lat], [ahead.lon, ahead.lat]);
   const tAlt = ground(s.lon, s.lat, s.ele * EXAG);
-  if (!cam) cam = { dir, side: 1, betterFor: 0, orbit: 0 };
+  if (!cam) cam = { dir, side: 1, dist: CAM_DIST_KM, orbit: 0 };
   cam.dir += angDiff(cam.dir, dir) * (1 - Math.exp(-dt * 0.9));
   if (it.hold > 0 && !it.paused) cam.orbit += 10 * dt * tourSpeed;          // en las paradas gira despacio
   else cam.orbit *= Math.exp(-dt * 0.8);
-  const cand = sd => {
-    const ll = offsetPoint(s.lon, s.lat, cam.dir + sd * (CAM_ANGLE + cam.orbit), CAM_DIST_KM);
-    return { ll, alt: clearAltitude(ll, [s.lon, s.lat], tAlt) };
-  };
-  const mine = cand(cam.side), other = cand(-cam.side);
-  // Cambiar de lado solo si el otro lado es claramente mejor durante un rato
-  let want = mine;
-  cam.betterFor = other.alt < mine.alt - 250 ? cam.betterFor + dt : 0;
-  if (cam.betterFor > 1.2) { cam.side = -cam.side; cam.betterFor = 0; want = other; }
-  if (!cam.pos) cam.pos = { lon: want.ll[0], lat: want.ll[1], alt: want.alt };
+  // Candidatas: a cada lado del camino y a tres distancias. Se elige la que deja ver al
+  // personaje desde el ángulo menos empinado (sin montañas en medio), sin saltar de una a otra.
+  let best = null;
+  for (const sd of [1, -1]) for (const d of [CAM_DIST_KM, 1.4, 0.9]) {
+    const ll = offsetPoint(s.lon, s.lat, cam.dir + sd * (CAM_ANGLE + cam.orbit), d);
+    const alt = clearAltitude(ll, [s.lon, s.lat], tAlt);
+    let score = (alt - tAlt) / (d * 1000) + 0.04 * (CAM_DIST_KM - d);
+    if (sd !== cam.side || d !== cam.dist) score += 0.18;                  // histéresis
+    if (!best || score < best.score) best = { sd, d, ll, alt, score };
+  }
+  cam.side = best.sd; cam.dist = best.d;
+  if (!cam.pos) cam.pos = { lon: best.ll[0], lat: best.ll[1], alt: best.alt };
   const a = 1 - Math.exp(-dt * 1.6), up = 1 - Math.exp(-dt * 3);
-  cam.pos.lon += (want.ll[0] - cam.pos.lon) * a; cam.pos.lat += (want.ll[1] - cam.pos.lat) * a;
-  cam.pos.alt += (want.alt - cam.pos.alt) * (want.alt > cam.pos.alt ? up : a);  // sube rápido, baja suave
-  if (!cam.look) cam.look = { lon: s.lon, lat: s.lat, alt: tAlt };
-  const l = 1 - Math.exp(-dt * 4);
-  cam.look.lon += (s.lon - cam.look.lon) * l; cam.look.lat += (s.lat - cam.look.lat) * l; cam.look.alt += (tAlt - cam.look.alt) * l;
+  cam.pos.lon += (best.ll[0] - cam.pos.lon) * a; cam.pos.lat += (best.ll[1] - cam.pos.lat) * a;
+  cam.pos.alt += (best.alt - cam.pos.alt) * (best.alt > cam.pos.alt ? up : a);  // sube rápido, baja suave
+  // La cámara siempre apunta exactamente al personaje (queda fijo en pantalla, un poco abajo del centro)
   try {
-    const o = map.calculateCameraOptionsFromTo([cam.pos.lon, cam.pos.lat], cam.pos.alt, [cam.look.lon, cam.look.lat], cam.look.alt);
-    o.pitch = Math.min(o.pitch, 78);
+    const o = map.calculateCameraOptionsFromTo([cam.pos.lon, cam.pos.lat], cam.pos.alt, [s.lon, s.lat], tAlt);
+    o.pitch = Math.min(o.pitch, 80);
+    o.padding = { top: Math.round(map.getContainer().clientHeight * 0.2), bottom: 0, left: 0, right: 0 };
     map.jumpTo(o);
   } catch (_) {}
 }
@@ -700,6 +745,7 @@ function stopIntro(silent) {
   if (!intro) return;
   intro = null;
   if (headMarker) headMarker.remove();
+  if (map) map.setPadding({ top: 0, bottom: 0, left: 0, right: 0 });
   caption(null);
   $("skip").hidden = true; $("pause").hidden = true; $("spd").hidden = true;
   $("replay").hidden = false; $("overview").hidden = false;
@@ -739,8 +785,10 @@ function loadRoute() {
 loadRoute().then(data => {
   if (!data.track) throw new Error("route.json viejo en caché");
   R = data; T = R.track; total = T[T.length - 1][2];
+  for (const p of R.places) WX[p.name] = typicalTemp(p.ele);
   renderStatic();
   renderProfile();
+  loadWeather();
   bindProfile();
   $("skip").onclick = () => { stopIntro(); fitOverview(1500); };
   $("pause").onclick = () => { if (!intro) return; intro.paused = !intro.paused; setPauseIcon(); };
